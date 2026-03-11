@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bird Hop</title>
+
+<style>
+html,body{
+  margin:0;
+  height:100%;
+  background:#000;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  font-family: Arial, sans-serif;
+}
+#game{
+  width:min(420px,95vw);
+  height:640px;
+  position:relative;
+  background:#70c5ce;
+  overflow:hidden;
+}
+canvas{width:100%;height:100%;display:block}
+.overlay{
+  position:absolute;
+  top:12px;
+  width:100%;
+  text-align:center;
+  color:#fff;
+  font-size:36px;
+  font-weight:900;
+  text-shadow:3px 3px 0 #000;
+  pointer-events:none;
+}
+.center{
+  position:absolute;
+  inset:0;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+.ui{
+  background:rgba(0,0,0,.55);
+  padding:20px 26px;
+  border-radius:12px;
+  text-align:center;
+  color:#fff;
+}
+button{
+  border:none;
+  padding:10px 20px;
+  font-size:16px;
+  font-weight:bold;
+  border-radius:6px;
+}
+small{display:block;margin-top:10px;opacity:.9}
+</style>
+</head>
+
+<body>
+<div id="game">
+  <canvas id="c"></canvas>
+  <div class="overlay" id="scoreUI">0</div>
+  <div class="center" id="menu">
+    <div class="ui">
+      <h2>BIRD HOP</h2>
+      <p>Tap / Click / Space</p>
+      <button id="start">START</button>
+      <small id="bestUI"></small>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+
+/* ===== CANVAS ===== */
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+const W = 480, H = 640;
+canvas.width = W;
+canvas.height = H;
+
+/* ===== MECHANICS (UNCHANGED) ===== */
+const GRAVITY = 1200;
+const FLAP_V = -360;
+const PIPE_WIDTH = 78;
+const PIPE_SPEED = 160;
+const PIPE_INTERVAL = 1.5;
+const GAP_MIN = 140;
+const GAP_MAX = 190;
+const GROUND_H = 80;
+
+/* ===== STATE ===== */
+let bird, pipes, score, running=false;
+let lastTime=0, pipeTimer=0;
+
+/* ===== UI ===== */
+const menu = document.getElementById("menu");
+const scoreUI = document.getElementById("scoreUI");
+const bestUI = document.getElementById("bestUI");
+const startBtn = document.getElementById("start");
+
+/* ===== BEST SCORE ===== */
+let best = Number(localStorage.getItem("birdhop_best") || 0);
+bestUI.textContent = "BEST: " + best;
+
+/* ===== RESET ===== */
+function reset(){
+  bird = { x:110, y:H/2, vy:0, r:16 };
+  pipes=[];
+  score=0;
+  pipeTimer=0;
+  running=true;
+  lastTime=0;
+  scoreUI.textContent="0";
+  menu.style.display="none";
+  requestAnimationFrame(loop);
+}
+
+/* ===== INPUT ===== */
+function flap(){
+  if(!running){ reset(); return; }
+  bird.vy = FLAP_V;
+}
+addEventListener("keydown",e=>{
+  if(e.code==="Space"||e.code==="ArrowUp") flap();
+});
+addEventListener("pointerdown",flap);
+startBtn.onclick = reset;
+
+/* ===== PIPE ===== */
+function spawnPipe(){
+  const gap = GAP_MIN + Math.random()*(GAP_MAX-GAP_MIN);
+  const top = 40 + Math.random()*(H-gap-GROUND_H-40);
+  pipes.push({x:W+10, top, gap, passed:false});
+}
+
+/* ===== LOOP ===== */
+function loop(ts){
+  const dt = Math.min((ts-lastTime)/1000 || 0, 0.05);
+  lastTime = ts;
+
+  bird.vy += GRAVITY*dt;
+  bird.y += bird.vy*dt;
+
+  pipeTimer += dt;
+  if(pipeTimer > PIPE_INTERVAL){
+    spawnPipe();
+    pipeTimer = 0;
+  }
+
+  pipes.forEach(p=>{
+    p.x -= PIPE_SPEED*dt;
+    if(!p.passed && p.x+PIPE_WIDTH < bird.x){
+      p.passed=true;
+      score++;
+      scoreUI.textContent = score;
+    }
+  });
+  pipes = pipes.filter(p=>p.x>-PIPE_WIDTH);
+
+  if(checkCollision()){
+    endGame();
+    return;
+  }
+
+  draw();
+  if(running) requestAnimationFrame(loop);
+}
+
+/* ===== COLLISION ===== */
+function checkCollision(){
+  if(bird.y < bird.r || bird.y > H - bird.r - GROUND_H) return true;
+  return pipes.some(p=>{
+    return hit(bird,{x:p.x,y:0,w:PIPE_WIDTH,h:p.top}) ||
+           hit(bird,{x:p.x,y:p.top+p.gap,w:PIPE_WIDTH,
+           h:H-(p.top+p.gap)-GROUND_H});
+  });
+}
+function hit(c,r){
+  const x = Math.max(r.x, Math.min(c.x, r.x+r.w));
+  const y = Math.max(r.y, Math.min(c.y, r.y+r.h));
+  return (c.x-x)**2 + (c.y-y)**2 < c.r*c.r;
+}
+
+/* ===== END ===== */
+function endGame(){
+  running=false;
+  if(score > best){
+    best = score;
+    localStorage.setItem("birdhop_best", best);
+  }
+  bestUI.textContent = "BEST: " + best;
+  menu.style.display="flex";
+}
+
+/* ===== DRAW ===== */
+function draw(){
+  drawSky();
+  drawClouds();
+  pipes.forEach(drawPipe);
+  drawGround();
+  drawBird();
+}
+
+/* ===== VISUALS ===== */
+function drawSky(){
+  ctx.fillStyle="#70c5ce";
+  ctx.fillRect(0,0,W,H);
+}
+function drawClouds(){
+  ctx.fillStyle="#fff";
+  for(let i=0;i<4;i++){
+    ctx.fillRect((i*140+(Date.now()/40)%140)%600,90+i*20,40,20);
+  }
+}
+function drawGround(){
+  ctx.fillStyle="#ded895";
+  ctx.fillRect(0,H-GROUND_H,W,GROUND_H);
+  ctx.fillStyle="#5fb136";
+  ctx.fillRect(0,H-GROUND_H,W,20);
+}
+function drawBird(){
+  ctx.save();
+  ctx.translate(bird.x,bird.y);
+  ctx.rotate(Math.max(-0.5,Math.min(0.5,bird.vy/600)));
+
+  ctx.fillStyle="#f7e300";
+  ctx.beginPath();
+  ctx.arc(0,0,16,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#fff";
+  ctx.beginPath();
+  ctx.ellipse(-4,2,8,5,0,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#000";
+  ctx.beginPath();
+  ctx.arc(5,-4,2,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#ff9900";
+  ctx.beginPath();
+  ctx.moveTo(10,0);
+  ctx.lineTo(18,2);
+  ctx.lineTo(10,4);
+  ctx.fill();
+
+  ctx.restore();
+}
+function drawPipe(p){
+  drawPipePart(p.x,0,p.top,true);
+  drawPipePart(p.x,p.top+p.gap,H,false);
+}
+function drawPipePart(x,y,h,top){
+  ctx.fillStyle="#5fb136";
+  ctx.fillRect(x,y,PIPE_WIDTH,h);
+  ctx.fillStyle="#4fa02c";
+  ctx.fillRect(x-4, top?h-20:y, PIPE_WIDTH+8, 20);
+}
+
+})();
+</script>
+</body>
+</html>
